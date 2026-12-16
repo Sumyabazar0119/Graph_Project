@@ -1,0 +1,35 @@
+# Code::Blocks IDE files
+*.depend
+*.layout
+*.workspace.layout
+*.bmarks
+
+# Code::Blocks default build directories
+bin/
+obj/
+.objs/
+
+# Compiled Object files & Executables
+*.o
+*.obj
+*.exe
+*.out
+*.app
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Static & Dynamic Libraries (Note: comment out *.dll or *.lib if you bundle GLFW/GLEW/FreeGLUT in your repo)
+*.a
+*.la
+*.lai
+*.lib
+*.dll
+*.so
+*.dylib
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
