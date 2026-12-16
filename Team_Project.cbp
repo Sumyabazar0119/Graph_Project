@@ -57,10 +57,25 @@
 		<Unit filename="fruit_test.cpp">
 			<Option target="FruitTest" />
 		</Unit>
+		<Unit filename="effects.cpp">
+			<Option target="Debug" />
+			<Option target="Release" />
+		</Unit>
+		<Unit filename="effects.h" />
+		<Unit filename="game.cpp">
+			<Option target="Debug" />
+			<Option target="Release" />
+		</Unit>
+		<Unit filename="game.h" />
 		<Unit filename="main.cpp">
 			<Option target="Debug" />
 			<Option target="Release" />
 		</Unit>
+		<Unit filename="slice.cpp">
+			<Option target="Debug" />
+			<Option target="Release" />
+		</Unit>
+		<Unit filename="slice.h" />
 		<Extensions />
 	</Project>
 </CodeBlocks_project_file>

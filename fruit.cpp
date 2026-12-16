@@ -2,6 +2,13 @@
  * fruit.cpp  -  Fruit models + throwing fruit from the bottom of the screen
  * Author: Sumiyabazar
  *
+ * Style: CARTOON (toon shading).
+ *   1) black outline: the model is drawn a bit bigger in black, only its back faces
+ *   2) 3 flat colour bands: normal . light is used as a 1D texture coordinate
+ *   3) one white highlight spot on the whole fruit
+ * OpenGL lighting is switched off for the fruits, so the look does not depend on
+ * the lights of the other teammates.
+ *
  * Physics (simple projectile motion):
  *     vy = vy - g*dt        gravity slows the fruit going up, then pulls it down
  *     x  = x + vx*dt
@@ -60,10 +67,124 @@ static GLUquadric* getQuadric()
     return quad;
 }
 
+
+// ------------------------------------------------------------------
+// Cartoon (toon) helpers
+// ------------------------------------------------------------------
+
+static const float OUTLINE = 0.09f;   // outline thickness (part of the fruit radius)
+static bool   gOutline = false;       // true while the black outline pass is drawn
+static float  gFruitR  = 1.0f;        // radius of the fruit that is drawn now
+static GLuint toonTex  = 0;           // 1D texture with 3 brightness bands
+
+// Light direction in EYE space (up, left, toward the viewer)
+static const float LX = -0.45f, LY = 0.55f, LZ = 0.70f;
+
+// 1D texture: texture coordinate s = max(0, normal . light)
+//   s > 0.72 -> bright, s > 0.38 -> middle, else dark
+static void ensureToonTexture()
+{
+    if (toonTex != 0) return;
+
+    const int N = 256;
+    unsigned char data[N * 3];
+    for (int i = 0; i < N; i++)
+    {
+        float s = (i + 0.5f) / N;
+        float v = (s > 0.72f) ? 1.00f : (s > 0.38f ? 0.78f : 0.55f);
+        data[i * 3 + 0] = data[i * 3 + 1] = data[i * 3 + 2] = (unsigned char)(v * 255.0f);
+    }
+    glGenTextures(1, &toonTex);
+    glBindTexture(GL_TEXTURE_1D, toonTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); // hard edges between bands
+    glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexImage1D(GL_TEXTURE_1D, 0, 3, N, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+}
+
+// Own sphere: every vertex gets a texture coordinate from the light.
+// The normal is turned into eye space with the inverse transpose of the
+// modelview matrix (so rotation and glScalef are handled correctly).
+static void toonSphere(float r, int slices, int stacks)
+{
+    GLfloat m[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, m);
+
+    float A[3][3];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            A[i][j] = m[j * 4 + i];
+
+    float det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1])
+              - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0])
+              + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+    if (fabsf(det) < 1e-8f) det = 1e-8f;
+    float d = 1.0f / det;
+
+    float inv[3][3];
+    inv[0][0] =  (A[1][1] * A[2][2] - A[1][2] * A[2][1]) * d;
+    inv[0][1] = -(A[0][1] * A[2][2] - A[0][2] * A[2][1]) * d;
+    inv[0][2] =  (A[0][1] * A[1][2] - A[0][2] * A[1][1]) * d;
+    inv[1][0] = -(A[1][0] * A[2][2] - A[1][2] * A[2][0]) * d;
+    inv[1][1] =  (A[0][0] * A[2][2] - A[0][2] * A[2][0]) * d;
+    inv[1][2] = -(A[0][0] * A[1][2] - A[0][2] * A[1][0]) * d;
+    inv[2][0] =  (A[1][0] * A[2][1] - A[1][1] * A[2][0]) * d;
+    inv[2][1] = -(A[0][0] * A[2][1] - A[0][1] * A[2][0]) * d;
+    inv[2][2] =  (A[0][0] * A[1][1] - A[0][1] * A[1][0]) * d;
+
+    float ll = sqrtf(LX * LX + LY * LY + LZ * LZ);
+    float lx = LX / ll, ly = LY / ll, lz = LZ / ll;
+
+    for (int i = 0; i < stacks; i++)
+    {
+        glBegin(GL_QUAD_STRIP);
+        for (int j = 0; j <= slices; j++)
+        {
+            float th = 6.2831853f * j / slices;
+            for (int k = 0; k < 2; k++)
+            {
+                float ph = 3.1415927f * (i + k) / stacks;
+                float nx = sinf(ph) * cosf(th);
+                float ny = cosf(ph);
+                float nz = sinf(ph) * sinf(th);
+
+                // normal in eye space
+                float ex = inv[0][0] * nx + inv[1][0] * ny + inv[2][0] * nz;
+                float ey = inv[0][1] * nx + inv[1][1] * ny + inv[2][1] * nz;
+                float ez = inv[0][2] * nx + inv[1][2] * ny + inv[2][2] * nz;
+                float el = sqrtf(ex * ex + ey * ey + ez * ez);
+                float s = (el > 0.0f) ? (ex * lx + ey * ly + ez * lz) / el : 0.0f;
+                if (s < 0.0f) s = 0.0f;
+                if (s > 1.0f) s = 1.0f;
+
+                glTexCoord1f(s);
+                glNormal3f(nx, ny, nz);
+                glVertex3f(r * nx, r * ny, r * nz);
+            }
+        }
+        glEnd();
+    }
+}
+
+// Sphere for the colour pass (toon) or for the outline pass (plain gluSphere)
+static void sphRaw(float r, int slices, int stacks)
+{
+    if (gOutline) gluSphere(getQuadric(), r, slices, stacks);
+    else          toonSphere(r, slices, stacks);
+}
+
+// Main body sphere: a bit bigger in the outline pass
+static void sph(float r, int slices, int stacks)
+{
+    sphRaw(r + (gOutline ? gFruitR * OUTLINE : 0.0f), slices, stacks);
+}
+
 // Set the material (colour) used for lighting.
 // We also call glColor3f, so it still looks right if GL_COLOR_MATERIAL is on.
 static void setMaterial(float r, float g, float b, float shininess, float spec)
 {
+    if (gOutline) { glColor3f(0.10f, 0.06f, 0.04f); return; } // outline pass: black only
     GLfloat ambient[]  = { r * 0.35f, g * 0.35f, b * 0.35f, 1.0f };
     GLfloat diffuse[]  = { r, g, b, 1.0f };
     GLfloat specular[] = { spec, spec, spec, 1.0f };
@@ -104,76 +225,79 @@ static void drawApple(float r)
     GLUquadric* q = getQuadric();
 
     // red body
-    setMaterial(0.80f, 0.05f, 0.05f, 60.0f, 0.6f);
+    setMaterial(0.95f, 0.12f, 0.10f, 60.0f, 0.6f);
     glPushMatrix();
         applyBodyScale(APPLE);
-        gluSphere(q, r, SLICES, STACKS);
+        sph(r, SLICES, STACKS);
     glPopMatrix();
 
     // brown stem: gluCylinder goes along +z, so rotate it to point up (+y)
-    setMaterial(0.35f, 0.20f, 0.05f, 5.0f, 0.1f);
+    float g = gOutline ? r * 0.05f : 0.0f;
+    setMaterial(0.40f, 0.22f, 0.06f, 5.0f, 0.1f);
     glPushMatrix();
         glTranslatef(0.0f, r * 0.75f, 0.0f);
         glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
-        gluCylinder(q, r * 0.06f, r * 0.04f, r * 0.45f, 8, 1);
+        glTexCoord1f(0.9f);                           // flat colour for the stem
+        gluCylinder(q, r * 0.06f + g, r * 0.04f + g, r * 0.45f + g, 8, 1);
     glPopMatrix();
 
-    // green leaf: a very flat sphere next to the stem
-    setMaterial(0.15f, 0.60f, 0.10f, 20.0f, 0.2f);
+    // green leaf: a very flat sphere next to the stem (bigger in the outline pass)
+    setMaterial(0.20f, 0.75f, 0.15f, 20.0f, 0.2f);
     glPushMatrix();
         glTranslatef(r * 0.22f, r * 1.05f, 0.0f);
         glRotatef(-30.0f, 0.0f, 0.0f, 1.0f);
-        glScalef(0.28f, 0.10f, 0.15f);
-        gluSphere(q, r, 12, 8);
+        if (gOutline) glScalef(0.28f * 1.3f, 0.10f * 2.4f, 0.15f * 1.5f);
+        else          glScalef(0.28f, 0.10f, 0.15f);
+        sphRaw(r, 12, 8);
     glPopMatrix();
 }
 
 static void drawOrange(float r)
 {
-    GLUquadric* q = getQuadric();
-
-    setMaterial(1.00f, 0.50f, 0.00f, 30.0f, 0.3f);
-    gluSphere(q, r, SLICES, STACKS);
+    setMaterial(1.00f, 0.55f, 0.05f, 30.0f, 0.3f);
+    sph(r, SLICES, STACKS);
 
     // small dark green spot on top where the stem was
-    setMaterial(0.20f, 0.35f, 0.05f, 5.0f, 0.1f);
-    glPushMatrix();
-        glTranslatef(0.0f, r * 0.97f, 0.0f);
-        glScalef(1.0f, 0.4f, 1.0f);
-        gluSphere(q, r * 0.10f, 8, 6);
-    glPopMatrix();
+    if (!gOutline)
+    {
+        setMaterial(0.25f, 0.50f, 0.10f, 5.0f, 0.1f);
+        glPushMatrix();
+            glTranslatef(0.0f, r * 0.97f, 0.0f);
+            glScalef(1.0f, 0.4f, 1.0f);
+            sphRaw(r * 0.10f, 8, 6);
+        glPopMatrix();
+    }
 }
 
 static void drawWatermelon(float r)
 {
-    GLUquadric* q = getQuadric();
-
     // light green body
-    setMaterial(0.25f, 0.65f, 0.20f, 40.0f, 0.4f);
-    gluSphere(q, r, SLICES, STACKS);
+    setMaterial(0.30f, 0.78f, 0.25f, 40.0f, 0.4f);
+    sph(r, SLICES, STACKS);
 
     // dark stripes: thin sphere slices (squashed in x), a little bigger than
     // the body, rotated around the y axis like the lines on a globe
-    setMaterial(0.05f, 0.30f, 0.05f, 40.0f, 0.4f);
-    const int STRIPES = 8;
-    for (int i = 0; i < STRIPES; i++)
+    if (!gOutline)
     {
-        glPushMatrix();
-            glRotatef(i * 360.0f / STRIPES, 0.0f, 1.0f, 0.0f);
-            glScalef(0.30f, 1.0f, 1.0f);
-            gluSphere(q, r * 1.03f, SLICES, STACKS);
-        glPopMatrix();
+        setMaterial(0.08f, 0.42f, 0.14f, 40.0f, 0.4f);
+        const int STRIPES = 8;
+        for (int i = 0; i < STRIPES; i++)
+        {
+            glPushMatrix();
+                glRotatef(i * 360.0f / STRIPES, 0.0f, 1.0f, 0.0f);
+                glScalef(0.30f, 1.0f, 1.0f);
+                sphRaw(r * 1.03f, SLICES, STACKS);
+            glPopMatrix();
+        }
     }
 }
 
 static void drawLemon(float r)
 {
-    GLUquadric* q = getQuadric();
-
-    setMaterial(1.00f, 0.90f, 0.10f, 50.0f, 0.5f);
+    setMaterial(1.00f, 0.92f, 0.15f, 50.0f, 0.5f);
     glPushMatrix();
         applyBodyScale(LEMON);
-        gluSphere(q, r, SLICES, STACKS);
+        sph(r, SLICES, STACKS);
     glPopMatrix();
 
     // two small pointy tips at both ends
@@ -182,13 +306,14 @@ static void drawLemon(float r)
         glPushMatrix();
             glTranslatef(s * r * 1.32f, 0.0f, 0.0f);
             glScalef(1.6f, 1.0f, 1.0f);
-            gluSphere(q, r * 0.14f, 10, 6);
+            sphRaw(gOutline ? r * 0.24f : r * 0.14f, 10, 6);
         glPopMatrix();
     }
 }
 
 static void drawFruitModel(int type, float r)
 {
+    gFruitR = r;
     switch (type)
     {
         case APPLE:      drawApple(r);      break;
@@ -196,6 +321,40 @@ static void drawFruitModel(int type, float r)
         case WATERMELON: drawWatermelon(r); break;
         case LEMON:      drawLemon(r);      break;
     }
+}
+
+// Cartoon look = black outline pass + 3-band colour pass.
+// Call it with the model matrix already set (translate, rotate ...).
+static void drawFruitToon(int type, float r)
+{
+    // 1) outline: draw only the BACK faces, bigger, in black
+    gOutline = true;
+    glDisable(GL_TEXTURE_1D);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_FRONT);
+    drawFruitModel(type, r);
+
+    // 2) colour: texture = 3 brightness bands, multiplied by the fruit colour
+    gOutline = false;
+    glDisable(GL_CULL_FACE);
+    ensureToonTexture();
+    glEnable(GL_TEXTURE_1D);
+    glBindTexture(GL_TEXTURE_1D, toonTex);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    drawFruitModel(type, r);
+    glDisable(GL_TEXTURE_1D);
+}
+
+// White highlight spot (always up-left, facing the camera)
+static void drawHighlight(float r)
+{
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glPushMatrix();
+        glTranslatef(-r * 0.38f, r * 0.40f, r * 1.02f);
+        glRotatef(35.0f, 0.0f, 0.0f, 1.0f);
+        glScalef(1.0f, 0.55f, 1.0f);
+        gluDisk(getQuadric(), 0.0f, r * 0.15f, 16, 1);
+    glPopMatrix();
 }
 
 // ------------------------------------------------------------------
@@ -281,17 +440,19 @@ static void drawCutFace(int type, float r)
 
 void drawFruit(const Fruit& f)
 {
-    // save lighting/material state so we do not change other people's drawing
-    glPushAttrib(GL_ENABLE_BIT | GL_LIGHTING_BIT | GL_CURRENT_BIT);
-    glEnable(GL_LIGHTING);
+    // save the state so we do not change other people's drawing
+    glPushAttrib(GL_ENABLE_BIT | GL_LIGHTING_BIT | GL_CURRENT_BIT | GL_POLYGON_BIT | GL_TEXTURE_BIT);
+    glDisable(GL_LIGHTING);          // toon look does not use OpenGL lights
     glEnable(GL_NORMALIZE);          // keeps normals correct after glScalef
-    glDisable(GL_COLOR_MATERIAL);    // so that glMaterialfv is really used
 
     glPushMatrix();
         glTranslatef(f.x, f.y, f.z);
-        glRotatef(f.angle, 0.0f, 0.0f, 1.0f); // spin around the axis facing the camera
-        glRotatef(20.0f, 1.0f, 0.0f, 0.0f);    // small tilt so it looks 3D
-        drawFruitModel(f.type, f.radius);
+        glPushMatrix();
+            glRotatef(f.angle, 0.0f, 0.0f, 1.0f); // spin around the axis facing the camera
+            glRotatef(20.0f, 1.0f, 0.0f, 0.0f);    // small tilt so it looks 3D
+            drawFruitToon(f.type, f.radius);
+        glPopMatrix();
+        drawHighlight(f.radius);
     glPopMatrix();
 
     glPopAttrib();
@@ -302,10 +463,10 @@ void drawFruit(const Fruit& f)
 // vx / spin, and call drawFruitHalf(copyA, 0) and drawFruitHalf(copyB, 1).
 void drawFruitHalf(const Fruit& f, int side)
 {
-    glPushAttrib(GL_ENABLE_BIT | GL_LIGHTING_BIT | GL_CURRENT_BIT | GL_TRANSFORM_BIT);
-    glEnable(GL_LIGHTING);
+    glPushAttrib(GL_ENABLE_BIT | GL_LIGHTING_BIT | GL_CURRENT_BIT | GL_TRANSFORM_BIT
+                 | GL_POLYGON_BIT | GL_TEXTURE_BIT);
+    glDisable(GL_LIGHTING);
     glEnable(GL_NORMALIZE);
-    glDisable(GL_COLOR_MATERIAL);
 
     glPushMatrix();
         glTranslatef(f.x, f.y, f.z);
@@ -313,19 +474,28 @@ void drawFruitHalf(const Fruit& f, int side)
         // turn the half a little toward the camera so we can see the inside
         glRotatef(side == 0 ? -40.0f : 40.0f, 0.0f, 1.0f, 0.0f);
 
-        // 1) skin: draw the whole model, but a clip plane cuts away one half.
+        // 1) skin (outline + colour): a clip plane cuts away one half.
         //    OpenGL keeps the points where a*x + b*y + c*z + d >= 0.
         GLdouble plane[4] = { side == 0 ? -1.0 : 1.0, 0.0, 0.0, 0.0 };
         glClipPlane(GL_CLIP_PLANE0, plane);
         glEnable(GL_CLIP_PLANE0);
-        drawFruitModel(f.type, f.radius);
+        drawFruitToon(f.type, f.radius);
         glDisable(GL_CLIP_PLANE0);
 
         // 2) flat inside face on the cut (x = 0 plane), facing out of the half.
-        //    Use the same scale as the body (lemon is long, apple is flat),
-        //    then turn gluDisk (faces +z) to face +x (left half) or -x (right half).
+        //    Same scale as the body (lemon is long, apple is flat), then turn
+        //    gluDisk (faces +z) to face +x (left half) or -x (right half).
+        glDisable(GL_CULL_FACE);
         applyBodyScale(f.type);
         glRotatef(side == 0 ? 90.0f : -90.0f, 0.0f, 1.0f, 0.0f);
+
+        // black ring behind the cut face = outline of the inside
+        glColor3f(0.10f, 0.06f, 0.04f);
+        glPushMatrix();
+            glTranslatef(0.0f, 0.0f, -f.radius * 0.02f);
+            gluDisk(getQuadric(), 0.0f, f.radius * (1.0f + OUTLINE), SLICES, 1);
+        glPopMatrix();
+
         drawCutFace(f.type, f.radius);
     glPopMatrix();
 

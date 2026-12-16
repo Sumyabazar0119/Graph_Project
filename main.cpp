@@ -1,177 +1,106 @@
 /*
- * GLUT Shapes Demo
+ * Fruit Ninja - semester project (Computer Graphics, MUST)
  *
- * Written by Nigel Stewart November 2003
+ *   fruit.cpp / fruit.h      Sumiyabazar  fruit models, throwing, difficulty
+ *   slice.cpp / slice.h      Amgalan      blade, hit test, halves, score, combo
+ *   game.cpp / game.h        Dalaidorj    bombs, power-ups, HUD, game states
+ *   effects.cpp / effects.h  Dalaidorj    particles, splats, text, backgrounds
  *
- * This program is test harness for the sphere, cone
- * and torus shapes in GLUT.
+ * This file only creates the window and passes events to the game.
  *
- * Spinning wireframe and smooth shaded shapes are
- * displayed until the ESC or q key is pressed.  The
- * number of geometry stacks and slices can be adjusted
- * using the + and - keys.
+ * Controls: hold the left mouse button and swipe.
+ *   B  change background    C  change blade    P  pause    R  restart    ESC  quit
  */
-
 #ifdef __APPLE__
 #include <GLUT/glut.h>
 #else
 #include <GL/glut.h>
 #endif
 
-#include <stdlib.h>
+#include <cstdlib>
 
-static int slices = 16;
-static int stacks = 16;
+#include "game.h"
+#include "effects.h"
 
-/* GLUT callback Handlers */
+static int winW = 960, winH = 720;
+static int vpX = 0, vpY = 0, vpW = 960, vpH = 720;   // game viewport (keeps 4:3)
+static int lastTime = 0;
 
-static void resize(int width, int height)
+static void reshape(int w, int h)
 {
-    const float ar = (float) width / (float) height;
-
-    glViewport(0, 0, width, height);
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glFrustum(-ar, ar, -1.0, 1.0, 2.0, 100.0);
-
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity() ;
+    winW = w; winH = (h > 0) ? h : 1;
+    float want = (WORLD_RIGHT - WORLD_LEFT) / (WORLD_TOP - WORLD_BOTTOM);
+    vpW = winW; vpH = (int)(winW / want);
+    if (vpH > winH) { vpH = winH; vpW = (int)(winH * want); }
+    vpX = (winW - vpW) / 2;
+    vpY = (winH - vpH) / 2;
+    glViewport(vpX, vpY, vpW, vpH);
+    gameSetupProjection();
 }
 
-static void display(void)
+// window pixels -> world coordinates
+static void toWorld(int px, int py, float* wx, float* wy)
 {
-    const double t = glutGet(GLUT_ELAPSED_TIME) / 1000.0;
-    const double a = t*90.0;
+    float u = (px - vpX) / (float)vpW;
+    float v = 1.0f - (py - (winH - vpY - vpH)) / (float)vpH;
+    *wx = WORLD_LEFT   + u * (WORLD_RIGHT - WORLD_LEFT);
+    *wy = WORLD_BOTTOM + v * (WORLD_TOP - WORLD_BOTTOM);
+}
 
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glColor3d(1,0,0);
-
-    glPushMatrix();
-        glTranslated(-2.4,1.2,-6);
-        glRotated(60,1,0,0);
-        glRotated(a,0,0,1);
-        glutSolidSphere(1,slices,stacks);
-    glPopMatrix();
-
-    glPushMatrix();
-        glTranslated(0,1.2,-6);
-        glRotated(60,1,0,0);
-        glRotated(a,0,0,1);
-        glutSolidCone(1,1,slices,stacks);
-    glPopMatrix();
-
-    glPushMatrix();
-        glTranslated(2.4,1.2,-6);
-        glRotated(60,1,0,0);
-        glRotated(a,0,0,1);
-        glutSolidTorus(0.2,0.8,slices,stacks);
-    glPopMatrix();
-
-    glPushMatrix();
-        glTranslated(-2.4,-1.2,-6);
-        glRotated(60,1,0,0);
-        glRotated(a,0,0,1);
-        glutWireSphere(1,slices,stacks);
-    glPopMatrix();
-
-    glPushMatrix();
-        glTranslated(0,-1.2,-6);
-        glRotated(60,1,0,0);
-        glRotated(a,0,0,1);
-        glutWireCone(1,1,slices,stacks);
-    glPopMatrix();
-
-    glPushMatrix();
-        glTranslated(2.4,-1.2,-6);
-        glRotated(60,1,0,0);
-        glRotated(a,0,0,1);
-        glutWireTorus(0.2,0.8,slices,stacks);
-    glPopMatrix();
-
+static void display()
+{
+    gameRender();
     glutSwapBuffers();
 }
 
-
-static void key(unsigned char key, int x, int y)
+static void idle()
 {
-    switch (key)
-    {
-        case 27 :
-        case 'q':
-            exit(0);
-            break;
-
-        case '+':
-            slices++;
-            stacks++;
-            break;
-
-        case '-':
-            if (slices>3 && stacks>3)
-            {
-                slices--;
-                stacks--;
-            }
-            break;
-    }
-
+    int now = glutGet(GLUT_ELAPSED_TIME);
+    float dt = (now - lastTime) / 1000.0f;
+    lastTime = now;
+    gameUpdate(dt);
     glutPostRedisplay();
 }
 
-static void idle(void)
+static void mouse(int button, int st, int x, int y)
 {
-    glutPostRedisplay();
+    if (button != GLUT_LEFT_BUTTON) return;
+    float wx, wy;
+    toWorld(x, y, &wx, &wy);
+    if (st == GLUT_DOWN) gameMouseDown(wx, wy);
+    else                 gameMouseUp();
 }
 
-const GLfloat light_ambient[]  = { 0.0f, 0.0f, 0.0f, 1.0f };
-const GLfloat light_diffuse[]  = { 1.0f, 1.0f, 1.0f, 1.0f };
-const GLfloat light_specular[] = { 1.0f, 1.0f, 1.0f, 1.0f };
-const GLfloat light_position[] = { 2.0f, 5.0f, 5.0f, 0.0f };
+static void motion(int x, int y)
+{
+    float wx, wy;
+    toWorld(x, y, &wx, &wy);
+    gameMouseMove(wx, wy);
+}
 
-const GLfloat mat_ambient[]    = { 0.7f, 0.7f, 0.7f, 1.0f };
-const GLfloat mat_diffuse[]    = { 0.8f, 0.8f, 0.8f, 1.0f };
-const GLfloat mat_specular[]   = { 1.0f, 1.0f, 1.0f, 1.0f };
-const GLfloat high_shininess[] = { 100.0f };
+static void keyboard(unsigned char key, int, int)
+{
+    if (key == 27 || key == 'q' || key == 'Q') exit(0);
+    gameKey(key);
+}
 
-/* Program entry point */
-
-int main(int argc, char *argv[])
+int main(int argc, char** argv)
 {
     glutInit(&argc, argv);
-    glutInitWindowSize(640,480);
-    glutInitWindowPosition(10,10);
-    glutInitDisplayMode(GLUT_RGB | GLUT_DOUBLE | GLUT_DEPTH);
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH);
+    glutInitWindowSize(winW, winH);
+    glutCreateWindow("Fruit Ninja");
 
-    glutCreateWindow("GLUT Shapes");
+    gameInit();
 
-    glutReshapeFunc(resize);
+    glutReshapeFunc(reshape);
     glutDisplayFunc(display);
-    glutKeyboardFunc(key);
     glutIdleFunc(idle);
+    glutMouseFunc(mouse);
+    glutMotionFunc(motion);
+    glutKeyboardFunc(keyboard);
 
-    glClearColor(1,1,1,1);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-
-    glEnable(GL_LIGHT0);
-    glEnable(GL_NORMALIZE);
-    glEnable(GL_COLOR_MATERIAL);
-    glEnable(GL_LIGHTING);
-
-    glLightfv(GL_LIGHT0, GL_AMBIENT,  light_ambient);
-    glLightfv(GL_LIGHT0, GL_DIFFUSE,  light_diffuse);
-    glLightfv(GL_LIGHT0, GL_SPECULAR, light_specular);
-    glLightfv(GL_LIGHT0, GL_POSITION, light_position);
-
-    glMaterialfv(GL_FRONT, GL_AMBIENT,   mat_ambient);
-    glMaterialfv(GL_FRONT, GL_DIFFUSE,   mat_diffuse);
-    glMaterialfv(GL_FRONT, GL_SPECULAR,  mat_specular);
-    glMaterialfv(GL_FRONT, GL_SHININESS, high_shininess);
-
+    lastTime = glutGet(GLUT_ELAPSED_TIME);
     glutMainLoop();
-
-    return EXIT_SUCCESS;
+    return 0;
 }
